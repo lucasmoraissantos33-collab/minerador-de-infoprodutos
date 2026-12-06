@@ -26,8 +26,9 @@ server/
   src/schema.ts       # schema do banco (ofertas, tendências, rodadas)
 drizzle/              # migrações SQL
 vendor/
-  space-sdk.tgz       # SDK do app vendorizado: o build não depende de
-                      # nenhum caminho local desta máquina
+  space-sdk/          # SDK do app vendorizado como código-fonte (texto):
+                      # o build não depende de nenhum caminho local
+                      # desta máquina nem de arquivo binário
 vercel.json           # configuração de deploy na Vercel (pronta)
 package.json          # scripts e dependências
 ```
@@ -52,9 +53,10 @@ hospedagem (a Vercel), e não uma execução manual dentro do Muse.
 Sem ela, o empacotador recusa rodar fora do pipeline do Muse.
 
 Nenhuma dependência aponta para caminho local: o SDK do app
-(`@hatch/space-sdk`) é consumido do pacote vendorizado em
-`vendor/space-sdk.tgz`, dentro do próprio repositório, e o restante
-vem do registro público do npm. O build foi testado numa cópia limpa
+(`@hatch/space-sdk`, que não é publicado no npm) é consumido do
+código-fonte vendorizado em `vendor/space-sdk/`, dentro do próprio
+repositório — só arquivos de texto (JS, tipos e CSS), nenhum binário —
+e o restante vem do registro público do npm. O build foi testado numa cópia limpa
 do código-fonte (sem `node_modules`, sem caches e sem nenhum arquivo
 desta máquina): `bun install` + o comando acima geraram o
 `client/dist` completo.
