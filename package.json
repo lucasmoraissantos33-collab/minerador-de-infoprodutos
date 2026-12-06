@@ -11,7 +11,7 @@
     "vercel-build": "HATCH_SPACES_BUILD_DRIVER=1 bun run build:client"
   },
   "dependencies": {
-    "@hatch/space-sdk": "file:./vendor/space-sdk.tgz",
+    "@hatch/space-sdk": "file:./vendor/space-sdk",
     "@tanstack/react-query": "5.100.10",
     "drizzle-orm": "0.45.2",
     "lucide-react": "^1.88.0",
