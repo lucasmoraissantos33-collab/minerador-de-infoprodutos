@@ -23,6 +23,12 @@ const cloakerEnum = z.enum(["sem_sinal", "suspeito", "forte", "inconclusivo"]);
 const coverEnum = z.enum(["print_pagina", "print_anunciante", "perfil_anunciante", "sem_print"]);
 const statusEnum = z.enum(["validada", "candidata", "fora_do_criterio"]);
 const accessEnum = z.enum(["sim", "nao_confirmado"]);
+const creativeKindEnum = z.enum(["imagem", "video", "carrossel", "texto"]);
+const creativeSourceEnum = z.enum([
+  "biblioteca_meta",
+  "tiktok_creative_center",
+  "biblioteca_tiktok",
+]);
 
 const offerSchema = z.object({
   id: z.number(),
@@ -111,6 +117,48 @@ function toOffer(row: OfferRow): z.infer<typeof offerSchema> {
     observed_at: row.observedAt,
   };
 }
+
+const creativeSchema = z.object({
+  id: z.number(),
+  offer_id: z.number(),
+  kind: creativeKindEnum,
+  title: z.string(),
+  body_text: z.string(),
+  media_url: z.string().nullable(),
+  thumb_url: z.string().nullable(),
+  source_url: z.string().nullable(),
+  source: creativeSourceEnum,
+  started_label: z.string(),
+  download_allowed: z.boolean(),
+  observed_at: z.string(),
+});
+
+type CreativeRow = typeof schema.offerCreatives.$inferSelect;
+
+function toCreative(row: CreativeRow): z.infer<typeof creativeSchema> {
+  return {
+    id: row.id,
+    offer_id: row.offerId,
+    kind: row.kind,
+    title: row.title,
+    body_text: row.bodyText,
+    media_url: row.mediaUrl,
+    thumb_url: row.thumbUrl,
+    source_url: row.sourceUrl,
+    source: row.source,
+    started_label: row.startedLabel,
+    download_allowed: row.downloadAllowed === 1,
+    observed_at: row.observedAt,
+  };
+}
+
+const creativeFetchSchema = z.object({
+  id: z.number(),
+  status: z.enum(["solicitado", "concluido", "sem_novidades", "falhou"]),
+  summary: z.string().nullable(),
+  requested_at: z.string(),
+  finished_at: z.string().nullable(),
+});
 
 // Score de escala transparente (a fórmula é exibida na interface):
 // volume de ads (até 40, escala log) + preço visível (20) + VSL (15)
@@ -1082,6 +1130,81 @@ async function startCompletion(
   return { run_id: run.id, spawned, requested_at: requestedAt };
 }
 
+/* ---------- Coleta de criativos de uma oferta (pedido da usuária) ----------
+ * Ao abrir a ficha de uma oferta boa, a usuária quer TODOS os anúncios/
+ * criativos que ela está usando, dentro da própria ficha, com download
+ * de todos — sem marca d'água — quando o criativo for público e o
+ * download permitido. Esta coleta NÃO busca ofertas novas nem altera a
+ * oferta: a agente abre a biblioteca pública do anunciante, abre cada
+ * anúncio da oferta e registra cada criativo via addCreative com os
+ * links públicos reais. media_url/download_allowed seguem a regra dura
+ * do schema: só arquivo público direto, visto de fato, original e sem
+ * marca d'água de terceiros — fora disso, o criativo fica só com o link
+ * da biblioteca, sem download. */
+async function startCreativesFetch(
+  ctx: Ctx,
+  offerId: number,
+): Promise<z.infer<typeof refreshStartResponse>> {
+  const db = ctx.db<typeof schema>();
+  const offerRows = await db
+    .select()
+    .from(schema.offers)
+    .where(eq(schema.offers.id, offerId));
+  const offer = offerRows[0];
+  if (!offer) throw new Error("Oferta não encontrada.");
+  const requestedAt = new Date().toISOString();
+  const inserted = await db
+    .insert(schema.creativeFetches)
+    .values({ offerId, status: "solicitado", requestedAt })
+    .returning({ id: schema.creativeFetches.id });
+  const fetchRow = inserted[0];
+  if (!fetchRow) throw new Error("startCreativesFetch: insert retornou vazio");
+
+  const today = requestedAt.slice(0, 10);
+  const message = [
+    `Coleta de CRIATIVOS da oferta "${offer.name}" (id ${offer.id}) do Minerador de Infoprodutos (artefato "minerador-de-infoprodutos"), pedido nº ${fetchRow.id}, disparado em ${requestedAt} a pedido da usuária.`,
+    "Objetivo ÚNICO: registrar TODOS os anúncios/criativos que ESTA oferta está usando, para a usuária ver e baixar os públicos dentro da ficha da oferta e remodelar com material próprio. NÃO cadastre ofertas novas e NÃO altere a oferta — o trabalho é só coletar os criativos dela.",
+    `Dados da oferta: anunciante "${offer.advertiser}"; anúncio registrado: ${offer.adUrl ?? "—"}; página do anunciante: ${offer.advertiserUrl ?? "—"}; página da oferta: ${offer.landingUrl ?? "—"}; país de veiculação: ${offer.country}.`,
+    "",
+    "O que fazer, nesta ordem:",
+    "1. Abra a página do anunciante na Biblioteca de Anúncios da Meta (a partir do anúncio/página acima) e liste TODOS os anúncios ativos desta oferta (mesmo produto, mesmo destino). Se a oferta também rodar no TikTok, repita a coleta no TikTok Creative Center/Biblioteca pública do TikTok.",
+    `2. Para CADA criativo distinto, abra o anúncio e salve NA HORA com a ação addCreative (offer_id = ${offer.id}): kind ('imagem', 'video', 'carrossel' ou 'texto'), title = headline/texto principal visível do anúncio, body_text = a copy completa visível, source_url = link público DESTE anúncio na biblioteca, source ('biblioteca_meta', 'tiktok_creative_center' ou 'biblioteca_tiktok'), started_label = o "Veiculando desde ..." exibido pela biblioteca, observed_at = ${today}.`,
+    "3. Arquivo do criativo: media_url = SOMENTE a URL pública direta do arquivo (imagem ou vídeo) quando a biblioteca a expuser publicamente e você a tiver visto de fato; thumb_url = a miniatura pública, quando houver. download_allowed = true SOMENTE quando esse arquivo for público, abrir sem login e for o arquivo original exibido pelo anúncio (sem marca d'água de terceiros). Se a plataforma mostrar só prévia com marca d'água, exigir login ou não expuser o arquivo direto, download_allowed = false e media_url fica de fora. NUNCA invente URL de arquivo, nunca contorne login/proteção e não prometa download do que não é público.",
+    "4. Você NÃO baixa nem reenvia arquivo nenhum: só registra os links públicos conferidos. O download acontece depois, pela ficha, direto da fonte pública.",
+    "5. Ao terminar, chame a ação completeCreativesFetch do artefato com fetch_id = " +
+      fetchRow.id +
+      ", status 'concluido' (registrou pelo menos um criativo), 'sem_novidades' (abriu as fontes e nenhum criativo público novo) ou 'falhou' (biblioteca inacessível/bloqueada), summary em português com: quantos criativos registrou, quantos ficaram com download liberado, os formatos encontrados (imagem/vídeo/carrossel/texto) e as limitações da fonte (login, bloqueio, amostra parcial, prévia com marca d'água).",
+  ].join("\n");
+
+  let spawned = true;
+  let spawnError: string | null = null;
+  try {
+    const res = await ctx.agent.spawnTask(message, {
+      expectsAction: "completeCreativesFetch",
+      dedupeKey: `minerador-creatives-${offerId}-${fetchRow.id}`,
+    });
+    if (!res.ok) {
+      spawned = false;
+      spawnError = res.error;
+    }
+  } catch (e) {
+    spawned = false;
+    spawnError = e instanceof Error ? e.message : String(e);
+  }
+  if (!spawned) {
+    await db
+      .update(schema.creativeFetches)
+      .set({
+        status: "falhou",
+        summary: `A coleta de criativos não pôde ser iniciada (${spawnError ?? "erro desconhecido"}). Nenhum dado foi alterado.`,
+        finishedAt: new Date().toISOString(),
+      })
+      .where(eq(schema.creativeFetches.id, fetchRow.id));
+  }
+  ctx.invalidateQueries();
+  return { run_id: fetchRow.id, spawned, requested_at: requestedAt };
+}
+
 export const Actions = {
   listOffers: defineAction({
     description: "Lista todas as ofertas mineradas salvas no app, em ordem alfabética.",
@@ -1447,6 +1570,222 @@ export const Actions = {
         .where(eq(schema.refreshRuns.id, args.run_id));
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  listCreatives: defineAction({
+    description:
+      "Lista todos os criativos/anúncios públicos registrados de uma oferta (os que aparecem na ficha dela, abaixo da classificação), junto do status da última coleta pedida.",
+    request: z.object({ offer_id: z.number().int().positive() }),
+    response: z.object({
+      creatives: z.array(creativeSchema),
+      latest_fetch: creativeFetchSchema.nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.offerCreatives)
+        .where(eq(schema.offerCreatives.offerId, args.offer_id))
+        .orderBy(desc(schema.offerCreatives.id));
+      const fetches = await db
+        .select()
+        .from(schema.creativeFetches)
+        .where(eq(schema.creativeFetches.offerId, args.offer_id))
+        .orderBy(desc(schema.creativeFetches.id))
+        .limit(1);
+      const f = fetches[0];
+      return {
+        creatives: rows.map(toCreative),
+        latest_fetch: f
+          ? {
+              id: f.id,
+              status: f.status,
+              summary: f.summary,
+              requested_at: f.requestedAt,
+              finished_at: f.finishedAt,
+            }
+          : null,
+      };
+    },
+  }),
+
+  addCreative: defineAction({
+    description:
+      "Registra um criativo/anúncio público de uma oferta, conferido numa biblioteca pública (Meta/TikTok). media_url só entra com a URL pública direta do arquivo realmente vista; download_allowed só é aceito junto de media_url e somente quando o arquivo é público, sem login e original sem marca d'água. Com source_url repetido, atualiza o registro existente em vez de duplicar.",
+    request: z.object({
+      offer_id: z.number().int().positive(),
+      kind: creativeKindEnum.default("imagem"),
+      title: z.string().trim().max(400).default(""),
+      body_text: z.string().trim().max(3000).default(""),
+      media_url: z.string().trim().max(1200).optional(),
+      thumb_url: z.string().trim().max(1200).optional(),
+      source_url: z.string().trim().max(1200).optional(),
+      source: creativeSourceEnum.default("biblioteca_meta"),
+      started_label: z.string().trim().max(200).default(""),
+      download_allowed: z.boolean().default(false),
+      observed_at: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .default("2026-12-06"),
+    }),
+    response: z.object({ id: z.number(), created: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const mediaUrl = args.media_url?.trim() ? args.media_url : null;
+      const thumbUrl = args.thumb_url?.trim() ? args.thumb_url : null;
+      const sourceUrl = args.source_url?.trim() ? args.source_url : null;
+      // Regra dura: sem arquivo público direto registrado, download nunca
+      // é liberado — o servidor corta mesmo se a chamada pedir o contrário.
+      const downloadAllowed = args.download_allowed && mediaUrl ? 1 : 0;
+      const values = {
+        offerId: args.offer_id,
+        kind: args.kind,
+        title: args.title,
+        bodyText: args.body_text,
+        mediaUrl,
+        thumbUrl,
+        sourceUrl,
+        source: args.source,
+        startedLabel: args.started_label,
+        downloadAllowed,
+        observedAt: args.observed_at,
+      };
+      if (sourceUrl) {
+        const existing = await db
+          .select()
+          .from(schema.offerCreatives)
+          .where(eq(schema.offerCreatives.offerId, args.offer_id));
+        const dup = existing.find((c) => c.sourceUrl === sourceUrl);
+        if (dup) {
+          await db
+            .update(schema.offerCreatives)
+            .set(values)
+            .where(eq(schema.offerCreatives.id, dup.id));
+          ctx.invalidateQueries();
+          return { id: dup.id, created: false };
+        }
+      }
+      const inserted = await db
+        .insert(schema.offerCreatives)
+        .values(values)
+        .returning({ id: schema.offerCreatives.id });
+      const row = inserted[0];
+      if (!row) throw new Error("addCreative: insert retornou vazio");
+      ctx.invalidateQueries();
+      return { id: row.id, created: true };
+    },
+  }),
+
+  deleteCreative: defineAction({
+    description:
+      "Remove um criativo registrado de uma oferta (correção de registro errado na ficha).",
+    request: z.object({ id: z.number().int().positive() }),
+    response: doneResponse,
+    async handler(ctx, args): Promise<z.infer<typeof doneResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.offerCreatives)
+        .where(eq(schema.offerCreatives.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  requestCreatives: defineAction({
+    description:
+      "Pede a coleta de TODOS os criativos/anúncios públicos de uma oferta: registra o pedido e dispara a agente da usuária para abrir a biblioteca pública do anunciante e registrar cada criativo da oferta com link público e, quando público e permitido, arquivo original para download.",
+    request: z.object({ offer_id: z.number().int().positive() }),
+    response: refreshStartResponse,
+    async handler(ctx, args): Promise<z.infer<typeof refreshStartResponse>> {
+      return startCreativesFetch(ctx, args.offer_id);
+    },
+  }),
+
+  completeCreativesFetch: defineAction({
+    description:
+      "Conclui um pedido de coleta de criativos com o resumo real do que foi encontrado nas bibliotecas públicas (quantos criativos, quantos com download liberado e as limitações).",
+    request: z.object({
+      fetch_id: z.number().int().positive(),
+      status: z.enum(["concluido", "sem_novidades", "falhou"]),
+      summary: z.string().trim().min(1).max(4000),
+    }),
+    response: doneResponse,
+    async handler(ctx, args): Promise<z.infer<typeof doneResponse>> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.creativeFetches)
+        .set({
+          status: args.status,
+          summary: args.summary,
+          finishedAt: new Date().toISOString(),
+        })
+        .where(eq(schema.creativeFetches.id, args.fetch_id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  fetchCreativeFile: defineAction({
+    description:
+      "Baixa o arquivo original de um criativo público com download liberado e devolve os bytes (base64) para a ficha salvar no aparelho da usuária. É o arquivo público original da fonte — sem marca d'água adicionada. Recusa criativo sem download liberado e arquivo acima de 25 MB.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({
+      filename: z.string(),
+      mime_type: z.string(),
+      data_base64: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.offerCreatives)
+        .where(eq(schema.offerCreatives.id, args.id));
+      const creative = rows[0];
+      if (!creative) throw new Error("Criativo não encontrado.");
+      if (creative.downloadAllowed !== 1 || !creative.mediaUrl) {
+        throw new Error(
+          "Este criativo não tem download liberado: o arquivo não é público para baixar. Ele pode ser visto na biblioteca pública pelo link do anúncio.",
+        );
+      }
+      const url = creative.mediaUrl;
+      if (!/^https?:\/\//i.test(url)) {
+        throw new Error("Endereço do arquivo do criativo é inválido.");
+      }
+      const res = await fetch(url, { redirect: "follow" });
+      if (!res.ok) {
+        throw new Error(
+          `A fonte pública respondeu ${res.status} — não deu para baixar agora. Tente de novo ou abra o anúncio na biblioteca.`,
+        );
+      }
+      const buf = await res.arrayBuffer();
+      const MAX_BYTES = 25 * 1024 * 1024;
+      if (buf.byteLength > MAX_BYTES) {
+        throw new Error(
+          "O arquivo passa de 25 MB — baixe direto pela biblioteca pública, pelo link do anúncio.",
+        );
+      }
+      const rawType = res.headers.get("content-type") ?? "";
+      const mime = rawType.split(";")[0]?.trim() || "application/octet-stream";
+      const EXT_BY_MIME: Record<string, string> = {
+        "image/jpeg": "jpg",
+        "image/png": "png",
+        "image/webp": "webp",
+        "image/gif": "gif",
+        "video/mp4": "mp4",
+        "video/webm": "webm",
+        "video/quicktime": "mov",
+      };
+      let ext = EXT_BY_MIME[mime];
+      if (!ext) {
+        const m = /\.([a-z0-9]{2,5})(?:\?|#|$)/i.exec(url);
+        ext = m?.[1]?.toLowerCase() ?? "bin";
+      }
+      return {
+        filename: `criativo-oferta-${creative.offerId}-${creative.id}.${ext}`,
+        mime_type: mime,
+        data_base64: Buffer.from(buf).toString("base64"),
+      };
     },
   }),
 
