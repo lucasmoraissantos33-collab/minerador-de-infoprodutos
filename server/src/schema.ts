@@ -100,6 +100,60 @@ export const trendStories = sqliteTable("trend_stories", {
     .$defaultFn(() => new Date()),
 });
 
+// Criativos/anúncios de cada oferta (pedido da usuária): ao abrir a ficha
+// de uma oferta, ela quer ver TODOS os anúncios/criativos que a oferta
+// está usando, com download de todos — só quando o criativo for público
+// e o download permitido. media_url só entra com a URL pública direta do
+// arquivo realmente vista na biblioteca pública (Meta/TikTok); nada é
+// inventado nem raspado de área logada. download_allowed = 1 somente
+// quando o arquivo é público, acessível sem login e é o arquivo original
+// exibido (sem marca d'água de terceiros); fora disso o criativo aparece
+// com link para a biblioteca, sem botão de download.
+export const offerCreatives = sqliteTable("offer_creatives", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  offerId: integer("offer_id").notNull(),
+  kind: text("kind", { enum: ["imagem", "video", "carrossel", "texto"] })
+    .notNull()
+    .default("imagem"),
+  title: text("title").notNull().default(""),
+  bodyText: text("body_text").notNull().default(""),
+  mediaUrl: text("media_url"),
+  thumbUrl: text("thumb_url"),
+  sourceUrl: text("source_url"),
+  source: text("source", {
+    enum: ["biblioteca_meta", "tiktok_creative_center", "biblioteca_tiktok"],
+  })
+    .notNull()
+    .default("biblioteca_meta"),
+  startedLabel: text("started_label").notNull().default(""),
+  downloadAllowed: integer("download_allowed").notNull().default(0),
+  observedAt: text("observed_at").notNull().default("2026-12-06"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Registro de cada coleta de criativos pedida pela ficha de uma oferta.
+// A coleta em si roda como tarefa da agente da usuária (ctx.agent.spawnTask)
+// abrindo as bibliotecas públicas; esta tabela guarda pedido, status e
+// resumo — linha só vira "concluido" quando a tarefa chama
+// completeCreativesFetch com o que realmente encontrou.
+export const creativeFetches = sqliteTable("creative_fetches", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  offerId: integer("offer_id").notNull(),
+  status: text("status", {
+    enum: ["solicitado", "concluido", "sem_novidades", "falhou"],
+  })
+    .notNull()
+    .default("solicitado"),
+  summary: text("summary"),
+  requestedAt: text("requested_at").notNull(),
+  finishedAt: text("finished_at"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // Registro de cada atualização pedida (manual ou automática a cada 30 min).
 // A busca em si roda como tarefa da agente da usuária (ctx.agent.spawnTask);
 // esta tabela guarda pedido, foco, status, resumo, fontes e datas — sem
