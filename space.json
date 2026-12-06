@@ -1,0 +1,9 @@
+{
+  "description": "Radar profissional de ofertas low ticket com dashboard, ranking, ofertas escalando, modelagem internacional, tendências, sinais públicos de cloaking e atualização automática a cada 30 minutos.",
+  "entry": "client/dist/index.html",
+  "managedCronJobs": [],
+  "name": "Minerador de Infoprodutos",
+  "platformVersion": 31,
+  "runtime": "typescript",
+  "slug": "minerador-de-infoprodutos"
+}

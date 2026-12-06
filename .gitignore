@@ -1,0 +1,26 @@
+# Dependências e cache
+node_modules/
+.bun-cache/
+
+# Builds (gerados no deploy)
+client/dist/
+client/dist-cvm/
+client/.tsbuildinfo.client
+.space-build/
+.space-build-cvm/
+
+# Banco local do app Muse (não vai para o GitHub/Vercel)
+app.db
+app.db-shm
+app.db-wal
+
+# Ambiente e sistema
+.env
+.env.*
+!.env.example
+.DS_Store
+.vercel
+
+# Auditoria local
+audits/
+.harness/

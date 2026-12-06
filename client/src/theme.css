@@ -1,0 +1,423 @@
+/* Fontes (Sora, JetBrains Mono, Inter) carregam via <link> no index.html:
+   descobertas na hora pelo navegador, sem bloquear a pintura como o
+   antigo @import dentro do CSS fazia. */
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --font-display: "Sora", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+/* ---------- Tema claro (sol) — identidade branca para o app inteiro ---------- */
+:root {
+  color-scheme: light;
+  --bg: #e9edf0;
+  --surface: #ffffff;
+  --surface2: #eef1f4;
+  --surface3: #e2e8f0;
+  --text: #0b1220;
+  --dim: #57626e;
+  --border: #cbd5e1;
+  --accent: #15803d;
+  --accent-soft: #dcfce7;
+  --accent-strong: #14532d;
+  --blue: #1d4ed8;
+  --blue-soft: #dbeafe;
+  --blue-strong: #1e3a8a;
+  --teal: #0f766e;
+  --teal-soft: #ccfbf1;
+  --orange: #c2410c;
+  --orange-soft: #ffedd5;
+  --orange-strong: #7c2d12;
+  --gold: #92400e;
+  --gold-soft: #fef3c7;
+  --gold-bg: #fffbeb;
+  --silver-soft: #f1f5f9;
+  --bronze: #9a3412;
+  --bronze-soft: #ffedd5;
+  --warn: #b45309;
+  --warn-soft: #fef3c7;
+  --danger: #b91c1c;
+  --danger-soft: #fee2e2;
+  /* Sidebar clara no tema claro (todas as abas, não só o Dashboard) */
+  --sidebar: #ffffff;
+  --sidebar-text: #182338;
+  --sidebar-dim: #7b8799;
+  --sidebar-border: #e4e9f1;
+  --nav-active-bg: #edf3ff;
+  --nav-active-text: #2856ae;
+  --nav-active-bar: #356bd0;
+  --nav-badge-bg: #eef1f7;
+  --nav-badge-active-bg: #ffffff;
+  /* Dashboard (mesmas variáveis nos dois temas) */
+  --dash-from: #f5f7fb;
+  --dash-to: #eef2f8;
+  --dash-card: #ffffff;
+  --dash-ring: #e7ebf2;
+  --dash-title: #182338;
+  --dash-muted: #7b8799;
+  --dash-body: #4f6077;
+  --dash-border: #dfe5ee;
+  --dash-input: #ffffff;
+  --dash-hero-from: #243b73;
+  --dash-hero-to: #3776d2;
+  --dash-link: #2e66c4;
+  --dash-btn: #2f63c7;
+  /* Efeitos dos planos de fundo animados */
+  --fx-line: rgba(21, 128, 61, 0.10);
+  --fx-dot: rgba(22, 163, 74, 0.50);
+  --fx-dot-soft: rgba(22, 163, 74, 0.26);
+  --fx-glow-1: rgba(34, 197, 94, 0.16);
+  --fx-glow-2: rgba(59, 130, 246, 0.14);
+  --fx-glow-3: rgba(20, 184, 166, 0.14);
+  --radius: 10px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+/* ---------- Tema escuro (lua) — identidade toda preta/escura ---------- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #05070a;
+  --surface: #10141b;
+  --surface2: #171e29;
+  --surface3: #232d3d;
+  --text: #f1f5f9;
+  --dim: #9aa7b8;
+  --border: #263242;
+  --accent: #22c55e;
+  --accent-soft: #14301f;
+  --accent-strong: #bbf7d0;
+  --blue: #60a5fa;
+  --blue-soft: #172554;
+  --blue-strong: #bfdbfe;
+  --teal: #2dd4bf;
+  --teal-soft: #042f2e;
+  --orange: #fb923c;
+  --orange-soft: #431407;
+  --orange-strong: #fed7aa;
+  --gold: #fbbf24;
+  --gold-soft: #451a03;
+  --gold-bg: #1c1503;
+  --silver-soft: #1e293b;
+  --bronze: #fdba74;
+  --bronze-soft: #431407;
+  --warn: #f59e0b;
+  --warn-soft: #3a2a08;
+  --danger: #ef4444;
+  --danger-soft: #3a1113;
+  --sidebar: #07090d;
+  --sidebar-text: #e6ebf0;
+  --sidebar-dim: #8b96a3;
+  --sidebar-border: #1e293b;
+  --nav-active-bg: #172554;
+  --nav-active-text: #bfdbfe;
+  --nav-active-bar: #60a5fa;
+  --nav-badge-bg: rgba(255, 255, 255, 0.08);
+  --nav-badge-active-bg: rgba(255, 255, 255, 0.14);
+  --dash-from: #05070a;
+  --dash-to: #0a0f16;
+  --dash-card: #11161f;
+  --dash-ring: #263242;
+  --dash-title: #f1f5f9;
+  --dash-muted: #94a3b8;
+  --dash-body: #cbd5e1;
+  --dash-border: #263242;
+  --dash-input: #0d1219;
+  --dash-hero-from: #0f2044;
+  --dash-hero-to: #1d4e89;
+  --dash-link: #7db4ff;
+  --dash-btn: #2f63c7;
+  --fx-line: rgba(74, 222, 128, 0.13);
+  --fx-dot: rgba(74, 222, 128, 0.65);
+  --fx-dot-soft: rgba(74, 222, 128, 0.34);
+  --fx-glow-1: rgba(34, 197, 94, 0.22);
+  --fx-glow-2: rgba(59, 130, 246, 0.20);
+  --fx-glow-3: rgba(20, 184, 166, 0.18);
+}
+
+body {
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* Rolagem da página: suave e com barra fina que não briga com o conteúdo */
+html {
+  scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 8px;
+  border: 2px solid var(--bg);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono2 {
+  font-family: var(--font-mono);
+}
+
+/* Números grandes e métricas: mono tabular, sempre legível */
+.kpi-number {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.metric-label {
+  font-family: var(--font-display);
+  letter-spacing: 0.06em;
+}
+
+/* Casca do Dashboard e hero: cores vêm das variáveis de tema */
+.dashboard-shell {
+  background: linear-gradient(to bottom, var(--dash-from), var(--dash-to));
+}
+/* Com um fundo animado escolhido, a casca do Dashboard fica transparente
+   para a animação aparecer atrás dos cards (os cards seguem opacos). */
+:root:not([data-bg="nenhum"]) .dashboard-shell {
+  background: transparent;
+}
+
+/* ---------- Carrosséis do Dashboard ----------
+   Faixa horizontal rolável (ManualOfferCarousel): 4 cards visíveis
+   por vez em telas grandes e a lista inteira na faixa — arrastar,
+   rolar ou usar as setas passa para o lado. Sem animação automática
+   e sem lista duplicada. A barra de rolagem da faixa fica oculta
+   (as setas e o arrastar fazem o papel dela). */
+.dash-carousel-track {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.dash-carousel-track::-webkit-scrollbar {
+  display: none;
+}
+
+/* ---------- Barrinha de atualização do radar ----------
+   Preenchimento = progresso da base rumo ao piso de 200 ofertas por
+   país; enquanto uma rodada está rodando, um segmento desliza pela
+   faixa (indeterminado) e o contador de ofertas encontradas sobe. */
+.update-bar-fill {
+  transition: width 0.6s ease;
+}
+.update-bar-indeterminate {
+  animation: updateBarSlide 1.4s ease-in-out infinite;
+}
+@keyframes updateBarSlide {
+  0% { left: -35%; }
+  100% { left: 100%; }
+}
+
+/* ---------- Fundo personalizado (imagem escolhida no aparelho) ----------
+   A foto da usuária cobre a tela inteira, centrada, atrás de todo o
+   conteúdo. Os cards e superfícies seguem opacos por cima dela. */
+.bg-custom {
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+/* ---------- Planos de fundo animados (CSS puro, atrás de todo o conteúdo) ---------- */
+.bg-fx {
+  overflow: hidden;
+}
+/* Pontinhos verdes se mexendo (o exemplo da usuária) */
+.bg-fx--pontos {
+  background-image:
+    radial-gradient(circle, var(--fx-dot) 1.6px, transparent 1.7px),
+    radial-gradient(circle, var(--fx-dot-soft) 1.1px, transparent 1.2px);
+  background-size: 46px 46px, 30px 30px;
+  animation: bgDots 13s linear infinite;
+}
+@keyframes bgDots {
+  from { background-position: 0 0, 12px 18px; }
+  to { background-position: 46px 92px, -18px 78px; }
+}
+/* Grade de radar deslizando */
+.bg-fx--grade {
+  background-image:
+    linear-gradient(var(--fx-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--fx-line) 1px, transparent 1px);
+  background-size: 44px 44px;
+  animation: bgGrid 16s linear infinite;
+}
+@keyframes bgGrid {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: 44px 44px, 44px 44px; }
+}
+/* Ondas suaves de cor */
+.bg-fx--ondas {
+  background-image:
+    radial-gradient(ellipse 60% 45% at 18% 28%, var(--fx-glow-1), transparent 65%),
+    radial-gradient(ellipse 55% 50% at 82% 72%, var(--fx-glow-2), transparent 65%),
+    radial-gradient(ellipse 45% 40% at 55% 15%, var(--fx-glow-3), transparent 65%);
+  background-size: 150% 150%;
+  animation: bgWaves 18s ease-in-out infinite alternate;
+}
+@keyframes bgWaves {
+  from { background-position: 0% 0%, 100% 100%, 50% 0%; }
+  to { background-position: 30% 22%, 68% 78%, 42% 30%; }
+}
+/* Aurora: manchas de luz desfocadas que passeiam */
+.bg-fx--aurora {
+  position: relative;
+}
+.bg-fx--aurora::before {
+  content: "";
+  position: absolute;
+  inset: -18%;
+  background:
+    radial-gradient(circle at 24% 34%, var(--fx-glow-1), transparent 42%),
+    radial-gradient(circle at 76% 24%, var(--fx-glow-2), transparent 40%),
+    radial-gradient(circle at 58% 82%, var(--fx-glow-3), transparent 45%);
+  filter: blur(26px);
+  animation: bgAurora 16s ease-in-out infinite alternate;
+}
+@keyframes bgAurora {
+  from { transform: translate3d(-2.5%, -1.5%, 0) rotate(0deg) scale(1); }
+  to { transform: translate3d(2.5%, 2%, 0) rotate(4deg) scale(1.07); }
+}
+/* Partículas cintilantes subindo devagar */
+.bg-fx--particulas {
+  background-image:
+    radial-gradient(circle, var(--fx-dot) 1.4px, transparent 1.5px),
+    radial-gradient(circle, var(--fx-dot-soft) 1px, transparent 1.1px),
+    radial-gradient(circle, var(--fx-dot-soft) 2px, transparent 2.1px);
+  background-size: 90px 90px, 60px 60px, 140px 140px;
+  animation: bgParticles 22s linear infinite, bgTwinkle 3.6s ease-in-out infinite alternate;
+}
+@keyframes bgParticles {
+  from { background-position: 0 90px, 20px 60px, 40px 140px; }
+  to { background-position: 0 -90px, 20px -60px, 40px -140px; }
+}
+@keyframes bgTwinkle {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+/* Fluxo diagonal de sinais */
+.bg-fx--fluxo {
+  background-image: repeating-linear-gradient(
+    115deg,
+    transparent 0 34px,
+    var(--fx-line) 34px 35px,
+    transparent 35px 68px
+  );
+  background-size: 96px 96px;
+  animation: bgFlow 11s linear infinite;
+}
+@keyframes bgFlow {
+  from { background-position: 0 0; }
+  to { background-position: 96px 0; }
+}
+
+/* Menos movimento: o sistema do aparelho manda e as animações param */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .bg-fx,
+  .bg-fx::before,
+  .bg-fx::after,
+  .update-bar-indeterminate {
+    animation: none !important;
+  }
+  .update-bar-fill {
+    transition: none;
+  }
+  body {
+    transition: none;
+  }
+}
+
+/* ---------- Aba Modelar — identidade própria (atlas de rotas) ----------
+   Faixa marinho profundo com detalhes âmbar, igual nos dois temas: é a
+   "mesa de modelagem internacional" do app. Cards usam as superfícies do
+   tema; só a faixa e os selos de seleção carregam a identidade. */
+.modelar-band {
+  background:
+    radial-gradient(ellipse 55% 90% at 88% 0%, rgba(245, 158, 11, 0.20), transparent 60%),
+    radial-gradient(ellipse 60% 100% at 8% 110%, rgba(56, 130, 246, 0.25), transparent 60%),
+    linear-gradient(135deg, #0c1a33, #173260 55%, #1d3a6e);
+}
+.modelar-chip-target {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.45);
+}
+
+/* ---------- Globo de Tendências — palco "planetário" ---------- */
+.globe-stage {
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 38%, rgba(59, 130, 246, 0.28), transparent 70%),
+    radial-gradient(ellipse 45% 35% at 82% 88%, rgba(20, 184, 166, 0.16), transparent 70%),
+    linear-gradient(180deg, #0a1526, #0d1f3c 55%, #0a1526);
+}
+.globe-pin-selected {
+  animation: pinPulse 1.8s ease-out infinite;
+}
+@keyframes pinPulse {
+  0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55); }
+  70% { box-shadow: 0 0 0 14px rgba(245, 158, 11, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .globe-pin-selected {
+    animation: none !important;
+  }
+}
+
+/* ---------- Renderização sob demanda (velocidade) ----------
+   content-visibility: o navegador pula layout e pintura de cards e
+   linhas que estão fora da tela e desenha só o que está visível.
+   Listas e carrosséis longos (dezenas/centenas de ofertas) rolam
+   leves; o tamanho estimado vale só até a primeira pintura do item
+   (o `auto` faz o navegador lembrar o tamanho real depois). */
+.cv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+.cv-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
+}
+
+/* Phone tap targets: at least 36px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+}

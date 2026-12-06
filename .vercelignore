@@ -1,0 +1,12 @@
+node_modules
+.bun-cache
+app.db
+app.db-shm
+app.db-wal
+audits
+.harness
+.space-build
+.space-build-cvm
+client/dist-cvm
+DATA-PLAN.md
+AGENTS.md

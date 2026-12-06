@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="Radar profissional de ofertas low ticket: dashboard, ranking, ofertas escalando, modelagem internacional, tendências e sinais públicos de cloaking."
+    />
+    <meta name="application-name" content="Minerador de Infoprodutos" />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#05070a" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Minerador" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="pt_BR" />
+    <meta property="og:site_name" content="Minerador de Infoprodutos" />
+    <meta property="og:title" content="Minerador de Infoprodutos" />
+    <meta
+      property="og:description"
+      content="Ofertas low ticket validadas e escalando, com ranking, modelagem, tendências e fichas completas por fonte pública."
+    />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Minerador de Infoprodutos" />
+    <meta
+      name="twitter:description"
+      content="Radar profissional de ofertas low ticket com dashboard, ranking, modelagem internacional e tendências."
+    />
+    <script>
+      // Aplica o tema (sol/lua) e o fundo escolhidos antes da primeira pintura.
+      try {
+        var t = localStorage.getItem("minerador-theme");
+        if (t !== "light" && t !== "dark") {
+          t = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.dataset.theme = t;
+        document.documentElement.dataset.bg = localStorage.getItem("minerador-background") || "nenhum";
+      } catch (e) {
+        document.documentElement.dataset.theme = "light";
+        document.documentElement.dataset.bg = "nenhum";
+      }
+    </script>
+    <!-- Fontes via <link> com preconnect: o navegador descobre e baixa as
+         fontes em paralelo com o app, em vez de esperar o CSS baixar para
+         só então encontrar o @import (que atrasava a primeira pintura). -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700;800&family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
+         lives outside the space's routes and fails auth. -->
+    <link rel="icon" href="data:," />
+    <title>Minerador de Infoprodutos</title>
+    <script src="./src/main.tsx" type="module"></script>
+  </head>
+  <body>
+    <div
+      data-generated-space-root=""
+    ></div>
+    <noscript>
+      <div style="font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 36rem; padding: 1rem; line-height: 1.5">
+        <strong>Minerador de Infoprodutos</strong>
+        <p>Ative o JavaScript do navegador para abrir o radar de ofertas.</p>
+      </div>
+    </noscript>
+  </body>
+</html>
