@@ -48,18 +48,24 @@ import { SafeAreaTopScrim, setFailureNoticeText } from "@hatch/space-sdk/client"
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
 import type { Actions } from "../../server/src/actions";
-import coverBruno from "./assets/offers/bruno-claude.jpg";
-import coverNeuro from "./assets/offers/neuropsicologia.jpg";
-import coverAbc from "./assets/offers/abc-educacao.jpg";
-import coverEduelle from "./assets/offers/eduelle.jpg";
-import coverMagnata from "./assets/offers/magnata.jpg";
-import coverCidade from "./assets/offers/cidade-papelao.jpg";
-import coverCristao from "./assets/offers/cristao-rico.jpg";
-import coverAnaKern from "./assets/offers/ana-kern.jpg";
-import coverBetterMe from "./assets/offers/betterme.jpg";
-import coverMeuFluxo from "./assets/offers/meufluxo.jpg";
-import coverSargento from "./assets/offers/sargento-rocha.jpg";
-import coverYogaGo from "./assets/offers/yoga-go.jpg";
+// Capas das ofertas: os prints viajam embutidos como data URIs em
+// ./offerCovers (módulo de texto). Os .jpg binários originais não estão
+// no repositório do GitHub, então imports estáticos deles quebravam o
+// build a partir de um clone limpo (Vercel).
+import {
+  coverAbc,
+  coverAnaKern,
+  coverBetterMe,
+  coverBruno,
+  coverCidade,
+  coverCristao,
+  coverEduelle,
+  coverMagnata,
+  coverMeuFluxo,
+  coverNeuro,
+  coverSargento,
+  coverYogaGo,
+} from "./offerCovers";
 
 setFailureNoticeText((_error, message) => `Algo deu errado: ${message}. Tente de novo.`);
 
@@ -441,6 +447,7 @@ function ThemeControls({
 }
 
 type Offer = ApiResponse<typeof api, "listOffers">["offers"][number];
+type Creative = ApiResponse<typeof api, "listCreatives">["creatives"][number];
 type RefreshRun = ApiResponse<typeof api, "listRefreshRuns">["runs"][number];
 type TrendStory = ApiResponse<typeof api, "listTrendStories">["stories"][number];
 
@@ -930,8 +937,11 @@ function initialsOf(name: string): string {
 /* ---------- Capas reais das ofertas (prints das páginas públicas) ----------
  * Em 06/12/2026 capturamos o topo da página pública de cada oferta com
  * landing registrada (a própria página inicial da oferta ou a página/loja
- * pública do anunciante) e guardamos o print como asset do app, para uso
- * como referência visual. O mapa é pelo domínio da landing cadastrada.
+ * pública do anunciante) e guardamos o print para uso como referência
+ * visual. Os bytes viajam embutidos como data URIs em ./offerCovers
+ * (os .jpg binários não estão no GitHub; imports estáticos deles
+ * quebravam o build da Vercel a partir de um clone limpo). O mapa é
+ * pelo domínio da landing cadastrada.
  * Sem print verificado, a capa é editorial (iniciais + nicho) e o card diz
  * isso — nenhum print é fabricado. Limitações registradas: Efeito Mastro
  * Forte (a captura da VSL saiu preta), Pinturas da Sueli (destino é
@@ -1328,6 +1338,305 @@ type ViewProps = {
   onOpen: (o: Offer) => void;
   onToggleSave: (o: Offer) => void;
 };
+
+/* ---------- Criativos da oferta (dentro da ficha, abaixo da Classificação) ----------
+ * Pedido da usuária: sem abrir outra janela ou seção — dentro da ficha,
+ * abaixo de Classificação/Plataforma/Página da oferta/VSL, todos os
+ * anúncios/criativos da oferta, com download de todos, sem marca
+ * d'água, quando o criativo for público e permitido. A coleta roda pela
+ * agente (requestCreatives) nas bibliotecas públicas; aqui só se lista
+ * o que foi registrado de verdade. Download chama fetchCreativeFile,
+ * que busca o arquivo público original na fonte — nada de prévia com
+ * marca d'água nem de arquivo que a plataforma não liberou. */
+
+const CREATIVE_KIND_LABEL: Record<Creative["kind"], string> = {
+  imagem: "Imagem",
+  video: "Vídeo",
+  carrossel: "Carrossel",
+  texto: "Texto",
+};
+const CREATIVE_SOURCE_LABEL: Record<Creative["source"], string> = {
+  biblioteca_meta: "Biblioteca de Anúncios da Meta",
+  tiktok_creative_center: "TikTok Creative Center",
+  biblioteca_tiktok: "Biblioteca do TikTok",
+};
+
+function saveBase64File(filename: string, mime: string, base64: string) {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function CreativeCard({
+  creative,
+  downloading,
+  onDownload,
+  onRemove,
+}: {
+  creative: Creative;
+  downloading: boolean;
+  onDownload: (c: Creative) => void;
+  onRemove: (c: Creative) => void;
+}) {
+  const [imgOk, setImgOk] = useState(true);
+  const thumb =
+    creative.thumb_url ?? (creative.kind === "imagem" ? creative.media_url : null);
+  const KindIcon =
+    creative.kind === "video"
+      ? Clapperboard
+      : creative.kind === "carrossel"
+        ? Layers
+        : creative.kind === "texto"
+          ? FileText
+          : ImageIcon;
+  const canDownload = creative.download_allowed && Boolean(creative.media_url);
+  const miniBtn =
+    "inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-bold text-[var(--text)]";
+  return (
+    <li className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface2)]/40">
+      {thumb && imgOk ? (
+        <img
+          src={thumb}
+          alt={`Criativo ${CREATIVE_KIND_LABEL[creative.kind]} da oferta`}
+          className="h-32 w-full bg-[var(--surface2)] object-cover"
+          loading="lazy"
+          onError={() => setImgOk(false)}
+        />
+      ) : (
+        <div className="flex h-20 w-full items-center justify-center gap-2 bg-[var(--surface2)] text-[var(--dim)]">
+          <KindIcon size={22} aria-hidden />
+          <span className="text-xs font-bold">{CREATIVE_KIND_LABEL[creative.kind]}</span>
+        </div>
+      )}
+      <div className="p-2.5">
+        <p className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[var(--dim)]">
+          <span className="rounded-md bg-[var(--surface2)] px-1.5 py-0.5 font-bold text-[var(--text)]">
+            {CREATIVE_KIND_LABEL[creative.kind]}
+          </span>
+          <span>{CREATIVE_SOURCE_LABEL[creative.source]}</span>
+          {creative.started_label && <span>· {creative.started_label}</span>}
+        </p>
+        {creative.title && (
+          <p className="mt-1.5 text-[13px] font-bold leading-snug text-[var(--text)]">{creative.title}</p>
+        )}
+        {creative.body_text && (
+          <p className="mt-0.5 line-clamp-3 text-xs leading-relaxed text-[var(--dim)]">{creative.body_text}</p>
+        )}
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {creative.source_url && (
+            <a className={miniBtn} href={creative.source_url} target="_blank" rel="noreferrer">
+              Ver na biblioteca <ExternalLink size={12} aria-hidden />
+            </a>
+          )}
+          {canDownload ? (
+            <button
+              type="button"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-60"
+              onClick={() => onDownload(creative)}
+              disabled={downloading}
+              aria-label={`Baixar arquivo original do criativo ${creative.id}`}
+            >
+              <Download size={13} aria-hidden /> {downloading ? "Baixando…" : "Baixar"}
+            </button>
+          ) : (
+            <span className="text-[11px] leading-snug text-[var(--dim)]">
+              {creative.media_url
+                ? "Arquivo sem download liberado — só na biblioteca."
+                : "Sem arquivo público registrado — só na biblioteca."}
+            </span>
+          )}
+          <span className="flex-1" />
+          <button
+            type="button"
+            onClick={() => onRemove(creative)}
+            className="inline-flex min-h-9 items-center px-1.5 text-[var(--danger)]"
+            aria-label={`Remover criativo ${creative.id} do registro`}
+          >
+            <Trash2 size={14} aria-hidden />
+          </button>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function CreativesSection({ offer }: { offer: Offer }) {
+  const queryClient = useQueryClient();
+  const [collectMsg, setCollectMsg] = useState<string | null>(null);
+  const [bulkMsg, setBulkMsg] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<number | null>(null);
+  const [bulkRunning, setBulkRunning] = useState(false);
+
+  const creativesQuery = useQuery({
+    queryKey: ["creatives", offer.id],
+    queryFn: () => api.listCreatives({ offer_id: offer.id }),
+    staleTime: 15_000,
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) =>
+      query.state.data?.latest_fetch?.status === "solicitado" ? 15_000 : 60_000,
+  });
+  const creatives = creativesQuery.data?.creatives ?? [];
+  const latestFetch = creativesQuery.data?.latest_fetch ?? null;
+  const collecting = latestFetch?.status === "solicitado";
+  const downloadable = creatives.filter((c) => c.download_allowed && c.media_url);
+
+  const collect = useMutation({
+    mutationFn: () => api.requestCreatives({ offer_id: offer.id }),
+    onSuccess: (res) => {
+      setCollectMsg(
+        res.spawned
+          ? "Coleta pedida: a agente vai abrir a biblioteca pública do anunciante e registrar todos os criativos desta oferta aqui, um por um."
+          : "A coleta não pôde ser iniciada agora — tente de novo em instantes.",
+      );
+      queryClient.invalidateQueries({ queryKey: ["creatives", offer.id] });
+    },
+    onError: (e) =>
+      setCollectMsg(`Não pediu a coleta: ${e instanceof Error ? e.message : String(e)}`),
+  });
+
+  const removeCreative = useMutation({
+    mutationFn: async (id: number) => await api.deleteCreative({ id }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["creatives", offer.id] }),
+    onError: (e) =>
+      setCollectMsg(`Não removeu: ${e instanceof Error ? e.message : String(e)}`),
+  });
+
+  async function downloadOne(c: Creative) {
+    setDownloadingId(c.id);
+    setBulkMsg(null);
+    try {
+      const file = await api.fetchCreativeFile({ id: c.id });
+      saveBase64File(file.filename, file.mime_type, file.data_base64);
+    } catch (e) {
+      setBulkMsg(`Não baixou: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDownloadingId(null);
+    }
+  }
+
+  async function downloadAll() {
+    setBulkRunning(true);
+    setBulkMsg(null);
+    let ok = 0;
+    for (const c of downloadable) {
+      try {
+        const file = await api.fetchCreativeFile({ id: c.id });
+        saveBase64File(file.filename, file.mime_type, file.data_base64);
+        ok += 1;
+      } catch {
+        /* segue para o próximo — o resumo final conta quantos vieram */
+      }
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    setBulkMsg(
+      ok === downloadable.length
+        ? `${ok} ${ok === 1 ? "criativo baixado" : "criativos baixados"} — arquivos públicos originais, sem marca d'água.`
+        : `Baixou ${ok} de ${downloadable.length}. Os demais falharam na fonte pública — tente de novo ou abra cada um na biblioteca.`,
+    );
+    setBulkRunning(false);
+  }
+
+  return (
+    <section
+      className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-sm"
+      aria-label="Anúncios e criativos desta oferta"
+    >
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className="font-display text-[15px] font-extrabold text-[var(--text)]">
+          Anúncios e criativos
+        </h3>
+        <span className="kpi-number text-base text-[var(--text)]">{creatives.length}</span>
+      </div>
+      <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
+        Todos os criativos que esta oferta está usando, conferidos nas bibliotecas públicas.
+        Download só do arquivo público original, sem marca d'água — quando a plataforma não
+        libera o arquivo, fica só o link do anúncio na biblioteca.
+      </p>
+
+      {collecting && (
+        <p className="mt-2 rounded-lg bg-[var(--warn-soft)] px-2.5 py-2 text-xs font-semibold text-[var(--warn)]" role="status">
+          Coletando agora — cada criativo aparece aqui assim que a agente registra.
+        </p>
+      )}
+      {!collecting && latestFetch?.summary && (
+        <p className="mt-2 text-[11px] leading-relaxed text-[var(--dim)]">
+          Última coleta ({fmtDate(latestFetch.requested_at.slice(0, 10))}): {latestFetch.summary}
+        </p>
+      )}
+
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={() => collect.mutate()}
+          disabled={collect.isPending || collecting}
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--text)] disabled:opacity-60"
+          aria-label={`Coletar todos os criativos públicos de ${offer.name}`}
+        >
+          <RefreshCw size={14} aria-hidden />
+          {collecting ? "Coletando…" : creatives.length > 0 ? "Recoletar criativos" : "Coletar criativos desta oferta"}
+        </button>
+        {downloadable.length > 0 && (
+          <button
+            type="button"
+            onClick={downloadAll}
+            disabled={bulkRunning}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60"
+            aria-label={`Baixar todos os ${downloadable.length} criativos com download liberado de ${offer.name}`}
+          >
+            <Download size={14} aria-hidden />
+            {bulkRunning ? "Baixando…" : `Baixar todos (${downloadable.length})`}
+          </button>
+        )}
+      </div>
+      {collectMsg && (
+        <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]" role="status">{collectMsg}</p>
+      )}
+      {bulkMsg && (
+        <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]" role="status">{bulkMsg}</p>
+      )}
+
+      {creativesQuery.isLoading ? (
+        <p className="mt-3 text-sm text-[var(--dim)]">Carregando criativos…</p>
+      ) : creatives.length === 0 ? (
+        <p className="mt-3 rounded-lg bg-[var(--surface2)] px-3 py-2.5 text-xs leading-relaxed text-[var(--dim)]">
+          Nenhum criativo coletado ainda para esta oferta. Toque em{" "}
+          <strong>“Coletar criativos desta oferta”</strong> — a agente abre a biblioteca pública
+          do anunciante e registra cada anúncio aqui, com o arquivo para download quando ele for
+          público e permitido.
+          {offer.ad_url && (
+            <>
+              {" "}Enquanto isso, o anúncio registrado abre direto na biblioteca:{" "}
+              <a href={offer.ad_url} target="_blank" rel="noreferrer" className="font-bold text-[var(--accent)] underline">
+                ver anúncio <ExternalLink size={11} aria-hidden className="inline" />
+              </a>
+              .
+            </>
+          )}
+        </p>
+      ) : (
+        <ul className="mt-3 space-y-2.5">
+          {creatives.map((c) => (
+            <CreativeCard
+              key={c.id}
+              creative={c}
+              downloading={downloadingId === c.id}
+              onDownload={downloadOne}
+              onRemove={(cr) => removeCreative.mutate(cr.id)}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 /* ---------- Ficha da oferta (padrão da referência 2) ----------
  * Topo: voltar · salvar · atualizar. Esquerda: oferta. Direita: Classificação
@@ -1755,6 +2064,10 @@ function DetailSheet({
               </div>
             </section>
 
+            {/* Anúncios e criativos da oferta — logo abaixo da Classificação
+                (plataforma, página da oferta, VSL), dentro da própria ficha */}
+            <CreativesSection offer={offer} />
+
             <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-sm" aria-label="Evolução de anúncios">
               <div className="flex items-baseline justify-between gap-2">
                 <h3 className="font-display text-[15px] font-extrabold text-[var(--text)]">Evolução de anúncios</h3>
@@ -1850,8 +2163,12 @@ function UpdateBar() {
   const offersQuery = useQuery({
     queryKey: ["offers"],
     queryFn: () => api.listOffers({}),
-    staleTime: 300_000,
-    refetchOnWindowFocus: false,
+    // Mesma chave da consulta principal do App (cache compartilhado):
+    // a contagem da barrinha acompanha a base de verdade, sem esperar
+    // 5 min de cache velho depois que a rodada salva ofertas novas.
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+    refetchInterval: 60_000,
   });
   const allOffers = offersQuery.data?.offers ?? [];
   const totalOffers = allOffers.length;
@@ -1937,7 +2254,7 @@ function DashboardUpdateStrip() {
       setMsg(
         r.spawned
           ? `Pedido nº ${r.run_id} registrado — a busca começou.`
-          : `Pedido nº ${r.run_id} registrado, mas a busca não iniciou.`,
+          : `Já há uma busca rodando (pedido nº ${r.run_id}) — ela continua e as ofertas novas aparecem aqui sozinhas.`,
       );
       queryClient.invalidateQueries({ queryKey: ["refreshRuns"] });
       queryClient.invalidateQueries({ queryKey: ["offers"] });
@@ -2006,7 +2323,7 @@ function UpdatePanel() {
       setMsg(
         r.spawned
           ? `Pedido nº ${r.run_id} registrado — a busca começou.`
-          : `Pedido nº ${r.run_id} registrado, mas a busca não iniciou.`,
+          : `Já há uma busca rodando (pedido nº ${r.run_id}) — ela continua e as ofertas novas aparecem aqui sozinhas.`,
       );
       setFocus("");
       queryClient.invalidateQueries({ queryKey: ["refreshRuns"] });
@@ -2022,7 +2339,7 @@ function UpdatePanel() {
       setMsg(
         r.spawned
           ? `Rodada nº ${r.run_id} registrada — completando as ofertas pendentes agora.`
-          : `Rodada nº ${r.run_id} registrada, mas a busca não iniciou.`,
+          : `Já há uma rodada rodando (pedido nº ${r.run_id}) — ela continua trabalhando nas pendências.`,
       );
       queryClient.invalidateQueries({ queryKey: ["refreshRuns"] });
       queryClient.invalidateQueries({ queryKey: ["offers"] });
@@ -4098,7 +4415,7 @@ function CriativosView({ offers, onOpen }: { offers: Offer[]; onOpen: (o: Offer)
     <div>
       <ViewHeader
         title="Criativos"
-        sub="Volume de ads, força da escala e a copy de cada anúncio. O criativo real abre pela ficha, na Biblioteca da plataforma."
+        sub="Volume de ads, força da escala e a copy de cada anúncio. Os criativos reais ficam na ficha da oferta, abaixo da Classificação — com download quando públicos e permitidos."
       />
       <section className="rounded-2xl bg-[#0b0e13] p-3.5 text-neutral-100 shadow-sm sm:p-4" aria-label="Grade de criativos">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -4211,7 +4528,8 @@ function CriativosView({ offers, onOpen }: { offers: Offer[]; onOpen: (o: Offer)
         )}
         <p className="mt-4 text-xs leading-relaxed text-neutral-500">
           Quando a oferta tem print verificado, o topo do card mostra o print da página pública dela — não é o
-          criativo do anúncio. O criativo real (imagem/vídeo) fica na Biblioteca de Anúncios, aberta pela ficha.
+          criativo do anúncio. Os criativos reais (imagem/vídeo) são coletados na ficha da oferta, abaixo da
+          Classificação, a partir da Biblioteca de Anúncios — com download do arquivo original quando público e permitido.
         </p>
       </section>
     </div>
@@ -5034,6 +5352,113 @@ function PublicationPanel({ offers }: { offers: Offer[] }) {
   );
 }
 
+/* ---------- Saúde da base (auditoria visível, sem falha escondida) ----------
+ * Pedido da usuária: "quero que chegue todas as informações das ofertas
+ * corretamente, não quero falha nenhuma". Este painel mostra, com os
+ * números reais da base, exatamente o que está completo e o que falta
+ * em cada campo — nada de oferta "mais ou menos" disfarçada: o que
+ * falta aparece contado aqui, e os botões do painel do radar (logo
+ * abaixo) são o caminho para completar. Os números são calculados na
+ * hora sobre a base carregada, com a mesma régua da vitrine
+ * (offerCompleteness). */
+function BaseHealthPanel({ offers }: { offers: Offer[] }) {
+  const runsQuery = useQuery({
+    queryKey: ["refreshRuns"],
+    queryFn: () => api.listRefreshRuns({}),
+    staleTime: 20_000,
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) => (query.state.data?.runs[0]?.status === "solicitado" ? 15_000 : 60_000),
+  });
+  const runs = runsQuery.data?.runs ?? [];
+  const latest = runs[0];
+  const completeCount = offers.filter(isCompleteOffer).length;
+  const pendingCount = offers.length - completeCount;
+  const gaps: { label: string; count: number }[] = [
+    { label: "Sem link do anúncio", count: offers.filter((o) => !o.ad_url).length },
+    { label: "Sem link do anunciante", count: offers.filter((o) => !o.advertiser_url).length },
+    { label: "Sem link da página da oferta", count: offers.filter((o) => !o.landing_url).length },
+    { label: "Ads ainda não confirmados", count: offers.filter((o) => o.ads_active <= 0).length },
+    { label: "Sem dias rodando registrados", count: offers.filter((o) => !o.days_label && o.days_running <= 0).length },
+    { label: "Com VSL, mas sem o link direto dela", count: offers.filter((o) => o.has_vsl && !o.vsl_url).length },
+    { label: "Sem print verificado (moderação)", count: offers.filter((o) => !coverInfo(o).verified).length },
+    { label: "Sem preço visível registrado", count: offers.filter((o) => !o.price_label && o.price_brl == null).length },
+    { label: "Sem checkout identificado", count: offers.filter((o) => !o.checkout).length },
+  ].filter((g) => g.count > 0);
+  const completePct = offers.length > 0 ? Math.round((completeCount / offers.length) * 100) : 0;
+  return (
+    <section
+      aria-label="Saúde da base de ofertas"
+      className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 shadow-sm"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <h2 className="font-display flex items-center gap-2 text-sm font-extrabold text-[var(--text)]">
+          <ShieldCheck size={16} aria-hidden className="text-[var(--accent)]" />
+          Saúde da base — o que está completo e o que falta
+        </h2>
+        {latest ? (
+          <span className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${RUN_STATUS_META[latest.status].cls}`}>
+            Última rodada: {RUN_STATUS_META[latest.status].label} · {fmtDateTime(latest.requested_at)} · {latest.offers_found}{" "}
+            {latest.offers_found === 1 ? "oferta nova" : "ofertas novas"}
+          </span>
+        ) : (
+          <span className="rounded-full bg-[var(--surface2)] px-2 py-0.5 text-xs font-extrabold text-[var(--dim)]">
+            Nenhuma rodada registrada ainda
+          </span>
+        )}
+        <span className="text-xs text-[var(--dim)]">Radar automático a cada 30 minutos · ofertas novas aparecem sozinhas, sem reabrir o app</span>
+      </div>
+      <div className="mt-2.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+        <span>
+          <strong className="kpi-number text-lg text-[var(--text)]">{offers.length}</strong>{" "}
+          <span className="text-[var(--dim)]">ofertas na base</span>
+        </span>
+        <span>
+          <strong className="kpi-number text-lg text-[var(--accent)]">{completeCount}</strong>{" "}
+          <span className="text-[var(--dim)]">completas na vitrine do Dashboard ({completePct}%)</span>
+        </span>
+        <span>
+          <strong className="kpi-number text-lg text-[var(--warn)]">{pendingCount}</strong>{" "}
+          <span className="text-[var(--dim)]">pendentes de algum campo</span>
+        </span>
+      </div>
+      <div
+        className="mt-2 h-2.5 overflow-hidden rounded-full bg-[var(--surface3)]"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={completePct}
+        aria-label={`Ofertas completas para a vitrine: ${completePct}%`}
+      >
+        <div className="update-bar-fill h-full rounded-full bg-[var(--accent)]" style={{ width: `${offers.length > 0 ? Math.max(completePct, 2) : 0}%` }} />
+      </div>
+      {gaps.length > 0 ? (
+        <ul className="mt-2.5 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3" aria-label="Campos que faltam nas ofertas, por quantidade">
+          {gaps.map((g) => (
+            <li
+              key={g.label}
+              className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface2)]/60 px-2.5 py-1.5 text-[13px]"
+            >
+              <span className="font-semibold text-[var(--text)]">{g.label}</span>
+              <span className="kpi-number shrink-0 text-[var(--warn)]">{g.count}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2.5 text-sm font-semibold text-[var(--accent)]">
+          Nenhum campo faltando: todas as ofertas estão completas.
+        </p>
+      )}
+      <p className="mt-2.5 text-[13px] leading-relaxed text-[var(--dim)]">
+        Oferta pendente não entra na vitrine do Dashboard — fica na Biblioteca e na moderação até completar.
+        Para preencher o que falta, use <strong className="text-[var(--text)]">“Completar ofertas pendentes”</strong> no
+        painel do radar logo abaixo: a rodada abre o anúncio e a página de cada oferta incompleta, de qualquer país, e
+        grava só o que a fonte pública confirmar. O servidor também faz a régua valer: oferta sem preço visível, sem
+        página ou sem print com fonte não é gravada como “validada”, e oferta repetida não duplica.
+      </p>
+    </section>
+  );
+}
+
 function AcessosView({ offers }: { offers: Offer[] }) {
   return (
     <div>
@@ -5041,6 +5466,7 @@ function AcessosView({ offers }: { offers: Offer[] }) {
         title="Acessos e fontes"
         sub="O caminho oficial de cada plataforma — o que é público, o que a API entrega e onde estão os limites."
       />
+      <BaseHealthPanel offers={offers} />
       <PublicationPanel offers={offers} />
       {/* Painel COMPLETO de atualização (foco, histórico, completar
           pendentes) vive aqui, junto das fontes. A barrinha "Minerando
@@ -5257,8 +5683,12 @@ function AcessosView({ offers }: { offers: Offer[] }) {
           </GuideCard>
           <GuideCard title="Criativos dos anunciantes">
             <p>
-              Ficam na Biblioteca de cada plataforma — a ficha linka direto para o anúncio. O download
-              aqui é do dossiê da oferta (.md), com links, análise e suas anotações.
+              Ficam na ficha de cada oferta, logo abaixo da Classificação: toque em{" "}
+              <strong>“Coletar criativos desta oferta”</strong> e a agente registra todos os
+              anúncios/criativos públicos dela, com link para a Biblioteca de cada plataforma.
+              Quando o arquivo do criativo é público e o download é permitido, a ficha baixa o
+              arquivo original, sem marca d'água — um por um ou todos de uma vez. O dossiê da
+              oferta (.md), com links, análise e suas anotações, continua na ficha também.
             </p>
           </GuideCard>
         </div>
@@ -5521,12 +5951,17 @@ export function App() {
   const offersQuery = useQuery({
     queryKey: ["offers"],
     queryFn: () => api.listOffers({}),
-    // A base muda por rodada (a cada 30 min ou a pedido): 5 min de cache
-    // e sem reconsulta ao voltar o foco para a janela — abrir abas,
-    // buscar e filtrar leem do cache, quase instantâneos. Salvar,
-    // editar e pedir rodada nova invalidam o cache na hora.
-    staleTime: 300_000,
-    refetchOnWindowFocus: false,
+    // A base muda por rodada (a cada 30 min ou a pedido) e a usuária
+    // cobrou que a informação CHEGUE sem fechar e reabrir o app: com
+    // 5 min de cache e nenhuma reconsulta automática, oferta salva pela
+    // rodada ficava invisível na tela aberta — parecia que a mineração
+    // não tinha trazido nada. Agora: 1 min de cache, reconsulta ao
+    // voltar o foco e reconsulta automática a cada 2 min com o app
+    // aberto. Buscar/filtrar seguem locais sobre o cache (instantâneo);
+    // salvar, editar e pedir rodada nova invalidam na hora, como antes.
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+    refetchInterval: 120_000,
   });
   const offers = offersQuery.data?.offers ?? [];
 
