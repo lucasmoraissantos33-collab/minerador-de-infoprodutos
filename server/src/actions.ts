@@ -6,6 +6,7 @@
 // O seed só roda quando a tabela está vazia e nunca sobrescreve edições.
 
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
+import { privileged } from "@space/privileged";
 import { asc, desc, eq } from "drizzle-orm";
 import * as schema from "./schema";
 
@@ -949,21 +950,120 @@ const refreshRunSchema = z.object({
 
 // Higiene do histórico: uma rodada que ficou "solicitado" para sempre
 // (a tarefa morreu sem chamar completeRefresh) apareceria no app como
-// "Buscando agora…" eternamente — estado falso. Quando uma rodada NOVA
-// começa, qualquer rodada anterior ainda aberta é encerrada como
-// "falhou" com a explicação registrada. Nenhum dado se perde: as ofertas
-// que a rodada travada salvou já estão na base e contam na janela dela.
+// "Buscando agora…" eternamente — estado falso. Só é encerrada como
+// "falhou" a rodada aberta há mais de 3 horas (STALE_RUN_MS): rodada
+// mais nova que isso ainda pode estar trabalhando e NÃO é tocada —
+// encerrar rodada viva no meio era uma causa real de "a atualização
+// não chega": a automática de 30 em 30 min matava a rodada anterior
+// ainda em andamento e o app mostrava "falhou" para uma busca que
+// estava funcionando. Nenhum dado se perde: as ofertas que a rodada
+// travada salvou já estão na base e contam na janela dela.
+const STALE_RUN_MS = 3 * 60 * 60 * 1000;
+// Janela em que uma rodada aberta BLOQUEIA uma nova: se já existe busca
+// rodando há menos de 45 min, pedir outra (manual ou automática) não
+// cria duplicada nem mata a atual — a chamada devolve a rodada aberta.
+const OPEN_RUN_BLOCK_MS = 45 * 60 * 1000;
+
 async function closeStaleRuns(ctx: Ctx, nowIso: string): Promise<void> {
   const db = ctx.db<typeof schema>();
-  await db
-    .update(schema.refreshRuns)
-    .set({
-      status: "falhou",
-      summary:
-        "Rodada encerrada sem conclusão registrada: a tarefa dela não chamou completeRefresh e uma rodada mais nova começou. As ofertas que ela salvou antes de parar já estão na base e contam no total desta rodada.",
-      finishedAt: nowIso,
-    })
+  const cutoff = new Date(new Date(nowIso).getTime() - STALE_RUN_MS).toISOString();
+  const open = await db
+    .select()
+    .from(schema.refreshRuns)
     .where(eq(schema.refreshRuns.status, "solicitado"));
+  for (const run of open) {
+    if (run.requestedAt < cutoff) {
+      await db
+        .update(schema.refreshRuns)
+        .set({
+          status: "falhou",
+          summary:
+            "Rodada encerrada sem conclusão registrada: aberta há mais de 3 horas, a tarefa dela não chamou completeRefresh. As ofertas que ela salvou antes de parar já estão na base e contam no total desta rodada.",
+          finishedAt: nowIso,
+        })
+        .where(eq(schema.refreshRuns.id, run.id));
+    }
+  }
+}
+
+// Rodada ainda aberta e recente (a busca está rodando de verdade).
+// Devolve a linha quando existe uma dentro da janela de bloqueio.
+async function findFreshOpenRun(
+  ctx: Ctx,
+  nowIso: string,
+): Promise<{ id: number; requestedAt: string } | null> {
+  const db = ctx.db<typeof schema>();
+  const open = await db
+    .select()
+    .from(schema.refreshRuns)
+    .where(eq(schema.refreshRuns.status, "solicitado"))
+    .orderBy(desc(schema.refreshRuns.id))
+    .limit(1);
+  const run = open[0];
+  if (!run) return null;
+  const age = new Date(nowIso).getTime() - new Date(run.requestedAt).getTime();
+  return age >= 0 && age < OPEN_RUN_BLOCK_MS
+    ? { id: run.id, requestedAt: run.requestedAt }
+    : null;
+}
+
+/* ---------- Integridade da base (a régua vale no servidor) ----------
+ * Auditoria de 06/12/2026 (pedido da usuária: "quero que chegue todas as
+ * informações das ofertas corretamente, não quero falha nenhuma"):
+ * a base tinha 338 ofertas, 257 marcadas "validada" — mas 244 dessas
+ * sem pelo menos um campo essencial (203 sem link do anúncio + link do
+ * anunciante + contagem de ads ao mesmo tempo) e só 23 completas para a
+ * vitrine. A causa: addOffer/updateOffer aceitavam qualquer status e
+ * qualquer valor, então a régua existia só no texto das instruções da
+ * rodada. Agora o servidor faz valer, sem apagar dado nenhum:
+ * - URL que não começa com http:// ou https:// não é URL: vira vazio
+ *   (link quebrado na ficha é falha de configuração, não dado).
+ * - "validada" exige preço low visível + página da oferta + prova
+ *   visual com fonte conferida (cover_type ≠ sem_print E
+ *   cover_source_url). Sem o conjunto, a oferta entra/mantém como
+ *   "candidata" — é a mesma regra que a rodada já recebia por escrito
+ *   ("NUNCA marque 'validada' uma oferta sem prova visual").
+ * - cloaker_signal "forte" (certeza de cloaking) exige white + black
+ *   públicas + evidência da divergência + prova visual; sem o conjunto,
+ *   o sinal é gravado como "suspeito" — a mesma régua de certeza da UI.
+ * - addOffer não duplica: mesmo nome+anunciante (sem caixa) ou mesma
+ *   landing_url devolvem a oferta existente para ser completada via
+ *   updateOffer, em vez de criar uma segunda linha dividindo os dados. */
+function httpUrlOrNull(v: string | null | undefined): string | null {
+  const t = (v ?? "").trim();
+  return /^https?:\/\//i.test(t) ? t : null;
+}
+
+function enforceValidatedStatus(o: {
+  status: "validada" | "candidata" | "fora_do_criterio";
+  priceVisible: boolean;
+  landingUrl: string | null;
+  coverType: string;
+  coverSourceUrl: string | null;
+}): "validada" | "candidata" | "fora_do_criterio" {
+  if (o.status !== "validada") return o.status;
+  const ok =
+    o.priceVisible &&
+    Boolean(o.landingUrl) &&
+    o.coverType !== "sem_print" &&
+    Boolean(o.coverSourceUrl);
+  return ok ? "validada" : "candidata";
+}
+
+function enforceCloakerSignal(o: {
+  signal: "sem_sinal" | "suspeito" | "forte" | "inconclusivo";
+  whitePageUrl: string | null;
+  blackPageUrl: string | null;
+  evidence: string;
+  coverVerified: boolean;
+}): "sem_sinal" | "suspeito" | "forte" | "inconclusivo" {
+  if (o.signal !== "forte") return o.signal;
+  const ok =
+    Boolean(o.whitePageUrl) &&
+    Boolean(o.blackPageUrl) &&
+    o.evidence.trim().length > 0 &&
+    o.coverVerified;
+  return ok ? "forte" : "suspeito";
 }
 
 // Registra o pedido e dispara a agente da própria usuária para fazer a busca
@@ -977,6 +1077,13 @@ async function startRefresh(
   const db = ctx.db<typeof schema>();
   const requestedAt = new Date().toISOString();
   await closeStaleRuns(ctx, requestedAt);
+  // Já há uma busca rodando há pouco tempo: não duplica a tarefa nem
+  // mata a rodada atual — devolve a rodada aberta para a UI mostrar
+  // "minerando agora" com o pedido que já está valendo.
+  const freshOpen = await findFreshOpenRun(ctx, requestedAt);
+  if (freshOpen) {
+    return { run_id: freshOpen.id, spawned: false, requested_at: freshOpen.requestedAt };
+  }
   const inserted = await db
     .insert(schema.refreshRuns)
     .values({ trigger, focus, status: "solicitado", requestedAt })
@@ -1006,6 +1113,7 @@ async function startRefresh(
     "5. Google (busca pública) e Instagram (conteúdo público): colete sinais públicos — posts, comentários e menções visíveis sem login — sobre ofertas/nichos em alta. Se uma fonte exigir login, bloquear ou não permitir acesso público, NÃO contorne: registre a limitação no resumo final.",
     "5b. HISTÓRIAS DE TENDÊNCIA (aba Tendências, estilo documentário): além das ofertas, procure o que as PESSOAS estão comentando e buscando agora — um produto virando febre num país, um app novo explodindo, um tema de saúde/beleza/fitness sendo muito comentado em redes, no Google e no Google Trends. Para cada história NOVA e verificável (fonte pública aberta por você), chame a ação addTrendStory com: title em formato de manchete de documentário (o que está acontecendo + onde), country + country_name + lat/lng aproximados do CENTRO do país (use valores de referência: BR -14.235,-51.925; US 39.828,-98.580; FR 46.603,1.888; ID -0.789,113.921; para outro país, use o centro geográfico conhecido dele), category curta, summary com o que a fonte realmente diz, why_trending ligando a história às ofertas/funis quando houver relação real, buzz_label honesto (ex.: 'Muito comentado no Reddit', 'Pico no Google Trends'), source_name + source_url = a página exata que você abriu, evidence_url = link do Google Trends do termo naquele país quando fizer sentido, image_url SOMENTE se for URL de imagem pública que você abriu e conferiu (senão deixe vazio — nunca invente print nem screenshot), observed_at = hoje. Não duplique história com mesmo título. Limites que continuam valendo: Google Trends mostra interesse relativo (0–100), sem API pública geral e sem acesso 'total/infinito' — registre a limitação quando ela aparecer.",
     "Classifique cada oferta pelo MODELO de funil ao salvar: format 'vsl' (só vídeo de vendas), 'landing_vsl' (página de vendas completa com VSL), 'landing' (landing page sem VSL), 'quiz'/'quiz_vsl' (funil de quiz), 'whatsapp'/'loja'/'cursos' (destino direto/catálogo); has_vsl = 1 quando houver vídeo de vendas, qualquer que seja o formato. É essa classificação que alimenta as seções por modelo (VSL, Página de vendas, Landing page, Quiz, Low ticket) e os filtros por país/modelo da Biblioteca.",
+    "A RÉGUA VALE NO SERVIDOR (não é só instrução): addOffer com status 'validada' sem preço visível, sem landing_url ou sem prova visual com fonte (cover_type diferente de 'sem_print' + cover_source_url) é GRAVADO como 'candidata'; cloaker_signal 'forte' sem white_page_url + black_page_url + evidência + prova visual é gravado como 'suspeito'; campo de link sem http:// ou https:// é descartado; e oferta repetida (mesmo nome + anunciante, ou mesma landing_url) NÃO duplica — a ação devolve a oferta existente e você a completa via updateOffer. Trabalhe com a régua, não contra ela: só peça 'validada' com o conjunto completo conferido.",
     "VITRINE DO DASHBOARD (regra final da usuária): o Dashboard só exibe ofertas COMPLETAS — ad_url, advertiser_url, landing_url, ads_active confirmado (> 0), dias rodando registrados, prova visual verificada (cover_type diferente de 'sem_print', com fonte pública aberta) e vsl_url quando has_vsl = 1. Oferta sem qualquer um desses campos fica fora da vitrine, na moderação interna. A checklist é A MESMA para todos os países: uma oferta de outro país completa aparece na Dashboard (destaques, faixa 'Ofertas de outros países', ranking e KPIs) exatamente como uma brasileira completa — e uma brasileira incompleta fica fora igual. Por isso, ao salvar ou completar uma oferta, priorize preencher advertiser_url (perfil/página pública do anunciante) e a contagem real de ads da página do anunciante na Biblioteca: são os campos que mais faltam hoje, principalmente nas internacionais — trate as pendências internacionais com a mesma prioridade das brasileiras, porque é isso que está segurando a faixa internacional da Dashboard vazia. Sem imagem pública verificável, a oferta NÃO entra na vitrine — nunca fabrique print nem use imagem de outra oferta.",
     "ABA MODELAR (seleção internacional): a aba tem uma seleção curada de ofertas para modelar e rodar fora (Latam, França, Espanha, Itália e outros), reverificada ponto a ponto. Quando encontrar uma oferta NOVA com mecanismo nomeado/traduzível, ticket low visível na página e prova de tração (volume de ads ou anúncio rodando há meses) — principalmente com origem FR, IT, ES ou Latam, que a base ainda não tem ou tem pouco — registre em completeRefresh, no resumo, uma linha começando com 'CANDIDATA A MODELAR:' com nome, país, mecanismo e por que ela modela bem, para a curadoria da seleção avaliar. Não prometa que ela entrou na seleção: a entrada é curadoria verificada, não automática.",
     "6. Para CADA oferta nova que estiver dentro dos critérios e for verificável (URL de fonte real aberta por você), chame a ação addOffer do artefato preenchendo TODAS as informações públicas possíveis: name e headline NO IDIOMA ORIGINAL do anúncio/página (nunca traduzidos), advertiser (+ advertiser_url quando houver), country = país de veiculação CONFIRMADO na Biblioteca (onde o anúncio roda — não a sede do anunciante nem o idioma da página), ad_url (link do anúncio), landing_url (landing/VSL de destino), vsl_url (link direto da página da VSL quando o funil tiver uma página de vídeo própria, ex.: quiz → VSL), white_page_url e black_page_url (links da investigação de cloaking, quando públicos), ads_active, days_running + days_label, headline/hook do anúncio ou da página, niche (o nicho real da oferta, qualquer um), format + has_vsl (modelo), price_brl/price_label SOMENTE se visível, checkout identificado, has_guarantee + guarantee_label, immediate_access ('sim' só se a página disser), pain, conception (inclua aqui os BÔNUS citados na página, quando houver — não existe campo próprio de bônus), strengths, weaknesses, angles, observed_at = " +
@@ -1064,6 +1172,10 @@ async function startCompletion(
   const db = ctx.db<typeof schema>();
   const requestedAt = new Date().toISOString();
   await closeStaleRuns(ctx, requestedAt);
+  const freshOpen = await findFreshOpenRun(ctx, requestedAt);
+  if (freshOpen) {
+    return { run_id: freshOpen.id, spawned: false, requested_at: freshOpen.requestedAt };
+  }
   const focus =
     "Completar ofertas pendentes: abrir anúncio e página de cada oferta incompleta (qualquer país) e preencher links do anunciante/página/VSL, catálogo, funil, ads e print — sem inventar nada.";
   const inserted = await db
@@ -1298,6 +1410,33 @@ export const Actions = {
       const priceLabel = args.price_label?.trim() ? args.price_label : null;
       const priceVisible = Boolean(priceLabel) || args.price_brl != null;
       const checkout = args.checkout?.trim() ? args.checkout : null;
+      // Links: só entra o que é URL http(s) de verdade — texto solto,
+      // domínio sem protocolo ou lixo de digitação viram vazio em vez
+      // de link quebrado na ficha.
+      const advertiserUrl = httpUrlOrNull(args.advertiser_url);
+      const adUrl = httpUrlOrNull(args.ad_url);
+      const landingUrl = httpUrlOrNull(args.landing_url);
+      const vslUrl = httpUrlOrNull(args.vsl_url);
+      const whitePageUrl = httpUrlOrNull(args.white_page_url);
+      const blackPageUrl = httpUrlOrNull(args.black_page_url);
+      const coverImageUrl = httpUrlOrNull(args.cover_image_url);
+      const coverSourceUrl = httpUrlOrNull(args.cover_source_url);
+      // A régua vale no servidor (ver enforce* acima): sem o conjunto
+      // completo, "validada" vira "candidata" e "forte" vira "suspeito".
+      const status = enforceValidatedStatus({
+        status: args.status,
+        priceVisible,
+        landingUrl,
+        coverType: args.cover_type,
+        coverSourceUrl,
+      });
+      const cloakerSignal = enforceCloakerSignal({
+        signal: args.cloaker_signal,
+        whitePageUrl,
+        blackPageUrl,
+        evidence: args.cloaker_evidence,
+        coverVerified: args.cover_type !== "sem_print" && Boolean(coverSourceUrl),
+      });
       const score = computeScore({
         adsActive: args.ads_active,
         priceVisible,
@@ -1306,20 +1445,35 @@ export const Actions = {
         immediateAccess: args.immediate_access,
         checkout,
       });
+      // Sem duplicar: mesmo nome + anunciante (ignorando caixa) ou a
+      // mesma landing já cadastrada devolvem a oferta existente — a
+      // rodada completa os dados dela via updateOffer em vez de abrir
+      // uma segunda linha com metade das informações em cada uma.
+      const existing = await db
+        .select({ id: schema.offers.id, name: schema.offers.name, advertiser: schema.offers.advertiser, landingUrl: schema.offers.landingUrl, score: schema.offers.score })
+        .from(schema.offers);
+      const nameKey = args.name.trim().toLowerCase();
+      const advKey = args.advertiser.trim().toLowerCase();
+      const dupe =
+        existing.find(
+          (r) => r.name.trim().toLowerCase() === nameKey && r.advertiser.trim().toLowerCase() === advKey,
+        ) ??
+        (landingUrl ? existing.find((r) => r.landingUrl === landingUrl) : undefined);
+      if (dupe) return { id: dupe.id, score: dupe.score };
       const result = await db
         .insert(schema.offers)
         .values({
           name: args.name,
           advertiser: args.advertiser,
-          advertiserUrl: args.advertiser_url?.trim() ? args.advertiser_url : null,
-          adUrl: args.ad_url?.trim() ? args.ad_url : null,
-          landingUrl: args.landing_url?.trim() ? args.landing_url : null,
-          vslUrl: args.vsl_url?.trim() ? args.vsl_url : null,
-          whitePageUrl: args.white_page_url?.trim() ? args.white_page_url : null,
-          blackPageUrl: args.black_page_url?.trim() ? args.black_page_url : null,
-          coverImageUrl: args.cover_image_url?.trim() ? args.cover_image_url : null,
+          advertiserUrl,
+          adUrl,
+          landingUrl,
+          vslUrl,
+          whitePageUrl,
+          blackPageUrl,
+          coverImageUrl,
           coverType: args.cover_type,
-          coverSourceUrl: args.cover_source_url?.trim() ? args.cover_source_url : null,
+          coverSourceUrl,
           coverNote: args.cover_note,
           country: args.country.toUpperCase(),
           niche: args.niche,
@@ -1340,10 +1494,10 @@ export const Actions = {
           strengths: args.strengths,
           weaknesses: args.weaknesses,
           angles: args.angles,
-          cloakerSignal: args.cloaker_signal,
+          cloakerSignal,
           cloakerEvidence: args.cloaker_evidence,
           score,
-          status: args.status,
+          status,
           observedAt: args.observed_at,
         })
         .returning({ id: schema.offers.id });
@@ -1407,8 +1561,11 @@ export const Actions = {
         .where(eq(schema.offers.id, args.id));
       const current = rows[0];
       if (!current) throw new Error(`updateOffer: oferta ${args.id} não encontrada`);
+      // Campo omitido mantém; campo vazio mantém; e valor que não é
+      // URL http(s) também mantém o atual — completar uma oferta nunca
+      // pode PIORAR um link que já estava certo na base.
       const keepUrl = (v: string | undefined, cur: string | null) =>
-        v === undefined ? cur : v.trim() ? v : cur;
+        v === undefined ? cur : httpUrlOrNull(v) ?? cur;
       const merged = {
         name: args.name ?? current.name,
         advertiser: args.advertiser ?? current.advertiser,
@@ -1455,6 +1612,40 @@ export const Actions = {
         status: args.status ?? current.status,
         observedAt: args.observed_at ?? current.observedAt,
       };
+      // A mesma régua do addOffer, sobre o resultado final da oferta:
+      // completar campos pode PROMOVER a oferta a validada quando o
+      // conjunto fecha; pedir validada/forte sem o conjunto não grava.
+      merged.status = enforceValidatedStatus({
+        status: merged.status,
+        priceVisible: Boolean(merged.priceLabel) || merged.priceBrl != null,
+        landingUrl: merged.landingUrl,
+        coverType: merged.coverType,
+        coverSourceUrl: merged.coverSourceUrl,
+      });
+      merged.cloakerSignal = enforceCloakerSignal({
+        signal: merged.cloakerSignal,
+        whitePageUrl: merged.whitePageUrl,
+        blackPageUrl: merged.blackPageUrl,
+        evidence: merged.cloakerEvidence,
+        coverVerified: merged.coverType !== "sem_print" && Boolean(merged.coverSourceUrl),
+      });
+      // Promoção automática: se esta atualização FECHOU o conjunto da
+      // validada (preço low em R$ registrado, página e prova visual com
+      // fonte), uma "candidata" vira "validada" mesmo sem a chamada
+      // pedir o status — completar a oferta era o objetivo da rodada,
+      // e ela não pode ficar presa no rótulo antigo. Preço só em moeda
+      // estrangeira (price_brl vazio) não promove sozinho: quem chamou
+      // pede o status explicitamente nesse caso.
+      if (
+        merged.status === "candidata" &&
+        merged.priceBrl != null &&
+        merged.priceBrl <= 97 &&
+        Boolean(merged.landingUrl) &&
+        merged.coverType !== "sem_print" &&
+        Boolean(merged.coverSourceUrl)
+      ) {
+        merged.status = "validada";
+      }
       const score = computeScore({
         adsActive: merged.adsActive,
         priceVisible: Boolean(merged.priceLabel) || merged.priceBrl != null,
@@ -1929,6 +2120,147 @@ export const Actions = {
             offers_found,
           };
         }),
+      };
+    },
+  }),
+
+  exportStaticSnapshot: defineAction({
+    description:
+      "Regenera o snapshot estático embutido no cliente (client/src/staticSnapshot.ts) a partir da base atual — ofertas, histórias de tendência, rodadas de atualização, criativos e coletas — para o site publicado sem backend (ex.: Vercel) abrir com os dados reais. Só escreve esse arquivo-fonte; não muda nenhuma linha da base.",
+    request: z.object({}),
+    response: z.object({
+      ok: z.literal(true),
+      offers: z.number(),
+      stories: z.number(),
+      runs: z.number(),
+      creatives: z.number(),
+      bytes: z.number(),
+      generated_at: z.string(),
+    }),
+    privileged: [privileged.writeStaticSnapshot],
+    async handler(
+      ctx,
+    ): Promise<{
+      ok: true;
+      offers: number;
+      stories: number;
+      runs: number;
+      creatives: number;
+      bytes: number;
+      generated_at: string;
+    }> {
+      const db = ctx.db<typeof schema>();
+      const generatedAt = new Date().toISOString();
+
+      // Mesmas consultas e mesmos mapeamentos das actions de leitura —
+      // o snapshot é a cópia fiel do que elas respondem.
+      const offerRows = await db
+        .select()
+        .from(schema.offers)
+        .orderBy(asc(schema.offers.name));
+      const offers = { offers: offerRows.map(toOffer) };
+
+      const storyRows = await db
+        .select()
+        .from(schema.trendStories)
+        .orderBy(desc(schema.trendStories.id));
+      const trendStories = { stories: storyRows.map(toTrendStory) };
+
+      const runRows = await db
+        .select()
+        .from(schema.refreshRuns)
+        .orderBy(desc(schema.refreshRuns.id))
+        .limit(24);
+      const offerTimes = await db
+        .select({ createdAt: schema.offers.createdAt })
+        .from(schema.offers);
+      const now = Date.now();
+      const refreshRuns = {
+        runs: runRows.map((r, i) => {
+          const start = new Date(r.requestedAt).getTime();
+          const newer = i > 0 ? runRows[i - 1] : undefined;
+          const end = r.finishedAt
+            ? new Date(r.finishedAt).getTime()
+            : newer
+              ? new Date(newer.requestedAt).getTime()
+              : now;
+          const offers_found = offerTimes.filter((o) => {
+            const t = o.createdAt.getTime();
+            return t >= start && t <= end;
+          }).length;
+          return {
+            id: r.id,
+            trigger: r.trigger,
+            focus: r.focus,
+            status: r.status,
+            summary: r.summary,
+            sources: r.sources,
+            requested_at: r.requestedAt,
+            finished_at: r.finishedAt,
+            offers_found,
+          };
+        }),
+      };
+
+      const creativeRows = await db
+        .select()
+        .from(schema.offerCreatives)
+        .orderBy(desc(schema.offerCreatives.id));
+      const creatives = creativeRows.map(toCreative);
+
+      // Última coleta de criativos por oferta (a mais recente vence).
+      const fetchRows = await db
+        .select()
+        .from(schema.creativeFetches)
+        .orderBy(desc(schema.creativeFetches.id));
+      const latestFetches: Record<string, z.infer<typeof creativeFetchSchema>> = {};
+      for (const f of fetchRows) {
+        const key = String(f.offerId);
+        if (!(key in latestFetches)) {
+          latestFetches[key] = {
+            id: f.id,
+            status: f.status,
+            summary: f.summary,
+            requested_at: f.requestedAt,
+            finished_at: f.finishedAt,
+          };
+        }
+      }
+
+      const snapshot = {
+        generated_at: generatedAt,
+        offers,
+        trend_stories: trendStories,
+        refresh_runs: refreshRuns,
+        creatives,
+        latest_fetches: latestFetches,
+      };
+      const content =
+        "// Snapshot estático dos dados do Minerador, gerado pela action\n" +
+        "// exportStaticSnapshot a partir da base real do app. NÃO editar à mão:\n" +
+        "// rodar a action de novo regenera este arquivo com a base atual.\n" +
+        "//\n" +
+        "// O cliente (client/src/api.ts) usa estes dados como reserva quando as\n" +
+        "// server actions não estão disponíveis — por exemplo no site publicado\n" +
+        "// na Vercel, que serve só o cliente estático, sem backend e sem o banco.\n" +
+        "// Dentro do Muse, as actions respondem normalmente e o snapshot nem é\n" +
+        "// consultado. Nenhum dado aqui é inventado: é a cópia fiel das respostas\n" +
+        "// de listOffers, listTrendStories, listRefreshRuns e listCreatives no\n" +
+        "// momento da geração (generated_at).\n\n" +
+        `export const STATIC_SNAPSHOT: unknown = ${JSON.stringify(snapshot)};\n`;
+
+      const written = await ctx.executePrivileged(privileged.writeStaticSnapshot, {
+        space_dir: ctx.spaceDir,
+        content,
+      });
+      return {
+        ok: true,
+        offers: offers.offers.length,
+        stories: trendStories.stories.length,
+        runs: refreshRuns.runs.length,
+        creatives: creatives.length,
+        bytes: written.bytes,
+        generated_at: generatedAt,
       };
     },
   }),
